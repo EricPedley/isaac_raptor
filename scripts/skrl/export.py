@@ -192,27 +192,36 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     net: nn.Sequential = runner.agent.models['policy'].net_container
 
     i = 0
-    with open("network_parameters.c", "w") as file:
-        float_to_str = lambda x: str(float(x))
-        for layer in net:
-            if isinstance(layer, nn.Linear):
-                weights_layer = layer.weight.data.cpu().numpy()
-                biases_layer = layer.bias.data.cpu().numpy()
+    forward_fn = """void nn_forward(const float* input, float* output) {
+    float* fc0_output = input;"""
 
-                file.write(f"const float weights_fc{i}[] = {{\n")
-                file.write(
-                    ",\n".join([", ".join(map(float_to_str, row)) for row in weights_layer])
-                )
-                file.write("\n};\n\n")
+    linear_layers = [layer for layer in net if isinstance(layer, nn.Linear)]+[runner.agent.models['policy'].policy_layer]
+    float_to_str = lambda x: str(float(x))
+    with open("c_code/neural_network.c", "w+") as file:
+        for i, layer in enumerate(linear_layers):
+            weights_layer = layer.weight.data.cpu().numpy()
+            biases_layer = layer.bias.data.cpu().numpy()
+            file.write(f"const float weights_fc{i}[] = {{\n")
+            file.write(
+                ",\n".join([", ".join(map(float_to_str, row)) for row in weights_layer])
+            )
+            file.write("\n};\n\n")
 
-                file.write(f"const float biases_fc{i}[] = {{\n")
-                file.write(", ".join(map(float_to_str, biases_layer)))
-                file.write("\n};\n\n")
+            file.write(f"const float biases_fc{i}[] = {{\n")
+            file.write(", ".join(map(float_to_str, biases_layer)))
+            file.write("\n};\n\n")
+        
+            if i == len(linear_layers) - 1:
+                forward_fn += f'\n    float* fc{i+1}_output = output;'
+            else:
+                forward_fn += f'\n    float fc{i+1}_output[{layer.out_features}];'
+            forward_fn += \
+                f'\n    nn_linear(weights_fc{i}, biases_fc{i}, fc{i}_output, {layer.in_features}, {layer.out_features}, fc{i+1}_output);' \
+                f'\n    nn_elu(fc{i+1}_output, {layer.out_features});'
+            
+        forward_fn += "\n}"
+        file.write(forward_fn)
 
-                i += 1
-
-
-    print(runner)
 
 
 if __name__ == "__main__":
