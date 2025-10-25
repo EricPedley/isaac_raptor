@@ -13,11 +13,11 @@ from . import agents
 
 
 gym.register(
-    id="Template-Isaac-Raptor-Direct-v0",
-    entry_point=f"{__name__}.isaac_raptor_env:IsaacRaptorEnv",
+    id="Isaac-Position-Quadrotor-v0",
+    entry_point=f"{__name__}.isaac_raptor_env:QuadcopterEnv",
     disable_env_checker=True,
     kwargs={
-        "env_cfg_entry_point": f"{__name__}.isaac_raptor_env_cfg:IsaacRaptorEnvCfg",
+        "env_cfg_entry_point": f"{__name__}.isaac_raptor_env_cfg:QuadcopterEnvCfg",
         "skrl_cfg_entry_point": f"{agents.__name__}:skrl_ppo_cfg.yaml",
     },
 )
