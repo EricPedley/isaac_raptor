@@ -78,7 +78,7 @@ class QuadcopterEnvCfg(DirectRLEnvCfg):
 
     # robot
     robot: ArticulationCfg = CRAZYFLIE_CFG.replace(prim_path="/World/envs/env_.*/Robot")
-    config_path  = '/home/miller/IsaacLab/source/isaaclab_tasks/isaaclab_tasks/direct/quadcopter/default_config.json'
+    config_path  = PARENT_DIR/'stampfly_config.json'
 
     # reward scales
     lin_vel_reward_scale = -0.05
