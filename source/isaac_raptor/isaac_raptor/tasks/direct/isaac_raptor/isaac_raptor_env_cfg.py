@@ -41,7 +41,7 @@ class QuadcopterEnvCfg(DirectRLEnvCfg):
     episode_length_s = 10.0
     decimation = 2
     action_space = 4
-    observation_space = 9
+    observation_space = 12
     state_space = 0
     debug_vis = True
 
@@ -78,7 +78,7 @@ class QuadcopterEnvCfg(DirectRLEnvCfg):
 
     # robot
     robot: ArticulationCfg = CRAZYFLIE_CFG.replace(prim_path="/World/envs/env_.*/Robot")
-    config_path  = str(PARENT_DIR/'stampfly_config.json')
+    config_path  = '/home/miller/IsaacLab/source/isaaclab_tasks/isaaclab_tasks/direct/quadcopter/default_config.json'
 
     # reward scales
     lin_vel_reward_scale = -0.05
