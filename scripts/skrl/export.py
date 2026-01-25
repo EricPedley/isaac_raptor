@@ -107,6 +107,41 @@ import isaac_raptor.tasks  # noqa: F401
 algorithm = args_cli.algorithm.lower()
 agent_cfg_entry_point = "skrl_cfg_entry_point" if algorithm in ["ppo"] else f"skrl_{algorithm}_cfg_entry_point"
 
+def export_weights(runner: Runner, filepath: str):
+    net: nn.Sequential = runner.agent.models['policy'].net_container
+
+    i = 0
+    forward_fn = """void nn_forward(const float* input, float* output) {
+    const float* fc0_output = input;"""
+
+    linear_layers = [layer for layer in net if isinstance(layer, nn.Linear)]+[runner.agent.models['policy'].policy_layer]
+    float_to_str = lambda x: str(float(x))
+    with open(filepath, "w+") as file:
+        file.write("#include \"neural_network.h\"\n")
+        file.write("#include \"nn_helpers.h\"\n\n")
+        for i, layer in enumerate(linear_layers):
+            weights_layer = layer.weight.data.cpu().numpy()
+            biases_layer = layer.bias.data.cpu().numpy()
+            file.write(f"const float weights_fc{i}[] = {{\n")
+            file.write(
+                ",\n".join([", ".join(map(float_to_str, row)) for row in weights_layer])
+            )
+            file.write("\n};\n\n")
+
+            file.write(f"const float biases_fc{i}[] = {{\n")
+            file.write(", ".join(map(float_to_str, biases_layer)))
+            file.write("\n};\n\n")
+        
+            if i == len(linear_layers) - 1:
+                forward_fn += f'\n    float* fc{i+1}_output = output;'
+            else:
+                forward_fn += f'\n    float fc{i+1}_output[{layer.out_features}];'
+            forward_fn += \
+                f'\n    nn_linear(weights_fc{i}, biases_fc{i}, fc{i}_output, {layer.in_features}, {layer.out_features}, fc{i+1}_output);' \
+                f'\n    nn_elu(fc{i+1}_output, {layer.out_features});'
+            
+        forward_fn += "\n}"
+        file.write(forward_fn)
 
 @hydra_task_config(args_cli.task, agent_cfg_entry_point)
 def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agent_cfg: dict):
@@ -156,41 +191,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         print(f"[INFO] Loading model checkpoint from: {resume_path}")
         runner.agent.load(resume_path)
     
-    net: nn.Sequential = runner.agent.models['policy'].net_container
-
-    i = 0
-    forward_fn = """void nn_forward(const float* input, float* output) {
-    const float* fc0_output = input;"""
-
-    linear_layers = [layer for layer in net if isinstance(layer, nn.Linear)]+[runner.agent.models['policy'].policy_layer]
-    float_to_str = lambda x: str(float(x))
-    with open("c_code/neural_network.c", "w+") as file:
-        file.write("#include \"neural_network.h\"\n")
-        file.write("#include \"nn_helpers.h\"\n\n")
-        for i, layer in enumerate(linear_layers):
-            weights_layer = layer.weight.data.cpu().numpy()
-            biases_layer = layer.bias.data.cpu().numpy()
-            file.write(f"const float weights_fc{i}[] = {{\n")
-            file.write(
-                ",\n".join([", ".join(map(float_to_str, row)) for row in weights_layer])
-            )
-            file.write("\n};\n\n")
-
-            file.write(f"const float biases_fc{i}[] = {{\n")
-            file.write(", ".join(map(float_to_str, biases_layer)))
-            file.write("\n};\n\n")
-        
-            if i == len(linear_layers) - 1:
-                forward_fn += f'\n    float* fc{i+1}_output = output;'
-            else:
-                forward_fn += f'\n    float fc{i+1}_output[{layer.out_features}];'
-            forward_fn += \
-                f'\n    nn_linear(weights_fc{i}, biases_fc{i}, fc{i}_output, {layer.in_features}, {layer.out_features}, fc{i+1}_output);' \
-                f'\n    nn_elu(fc{i+1}_output, {layer.out_features});'
-            
-        forward_fn += "\n}"
-        file.write(forward_fn)
-
+    export_weights(runner, "c_code/neural_network.c")
+    
 
 
 if __name__ == "__main__":
