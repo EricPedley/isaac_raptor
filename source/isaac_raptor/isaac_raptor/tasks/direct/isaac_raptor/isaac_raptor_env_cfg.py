@@ -38,8 +38,8 @@ class QuadcopterEnvWindow(BaseEnvWindow):
 @configclass
 class QuadcopterEnvCfg(DirectRLEnvCfg):
     # env
-    episode_length_s = 10.0
-    decimation = 2
+    episode_length_s = 20.0
+    decimation = 4
     action_space = 4
     observation_space = 12
     state_space = 0
@@ -78,9 +78,12 @@ class QuadcopterEnvCfg(DirectRLEnvCfg):
 
     # robot
     robot: ArticulationCfg = CRAZYFLIE_CFG.replace(prim_path="/World/envs/env_.*/Robot")
-    config_path  = PARENT_DIR/'stampfly_config.json'
+    config_path  = PARENT_DIR/'my_quad_parameters.json'
 
     # reward scales
     lin_vel_reward_scale = -0.05
     ang_vel_reward_scale = -0.01
     distance_to_goal_reward_scale = 15.0
+
+    # dynamics randomization
+    dynamics_randomization_delta = 0.05

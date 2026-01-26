@@ -65,13 +65,23 @@ class QuadcopterEnv(DirectRLEnv):
         # add handle for debug visualization (this is set to a valid handle inside set_debug_vis)
         self.set_debug_vis(self.cfg.debug_vis)
 
-        self._thrust_coefficients = torch.tensor(params['thrust_coefficients'], device=self.device)
-        self._thrust_directions = torch.tensor(params['rotor_thrust_directions'], dtype=torch.float32, device=self.device)
-        self._rotor_torque_directions = torch.tensor(params['rotor_torque_directions'], dtype=torch.float32, device=self.device)
-        self._rotor_torque_constants = torch.tensor(params['rotor_torque_constants'], dtype=torch.float32, device=self.device)
-        self._rotor_positions = torch.tensor(params['rotor_positions'], dtype=torch.float32, device=self.device)
-        self._rising_delay_constants = 1/torch.tensor(params['delay_rising_constants'], dtype=torch.float32, device=self.device)
-        self._falling_delay_constants = 1/torch.tensor(params['delay_falling_constants'], dtype=torch.float32, device=self.device)
+        # Store nominal (original) dynamics parameters
+        self._nominal_thrust_coefficients = torch.tensor(params['thrust_coefficients'], device=self.device)
+        self._nominal_thrust_directions = torch.tensor(params['rotor_thrust_directions'], dtype=torch.float32, device=self.device)
+        self._nominal_rotor_torque_directions = torch.tensor(params['rotor_torque_directions'], dtype=torch.float32, device=self.device)
+        self._nominal_rotor_torque_constants = torch.tensor(params['rotor_torque_constants'], dtype=torch.float32, device=self.device)
+        self._nominal_rotor_positions = torch.tensor(params['rotor_positions'], dtype=torch.float32, device=self.device)
+        self._nominal_rising_delay_constants = 1/torch.tensor(params['delay_rising_constants'], dtype=torch.float32, device=self.device)
+        self._nominal_falling_delay_constants = 1/torch.tensor(params['delay_falling_constants'], dtype=torch.float32, device=self.device)
+
+        # Create per-environment randomized dynamics parameters
+        self._thrust_coefficients = self._nominal_thrust_coefficients.unsqueeze(0).repeat(self.num_envs, 1, 1)
+        self._thrust_directions = self._nominal_thrust_directions.unsqueeze(0).repeat(self.num_envs, 1, 1)
+        self._rotor_torque_directions = self._nominal_rotor_torque_directions.unsqueeze(0).repeat(self.num_envs, 1, 1)
+        self._rotor_torque_constants = self._nominal_rotor_torque_constants.unsqueeze(0).repeat(self.num_envs, 1)
+        self._rotor_positions = self._nominal_rotor_positions.unsqueeze(0).repeat(self.num_envs, 1, 1)
+        self._rising_delay_constants = self._nominal_rising_delay_constants.unsqueeze(0).repeat(self.num_envs, 1)
+        self._falling_delay_constants = self._nominal_falling_delay_constants.unsqueeze(0).repeat(self.num_envs, 1)
         self._rotor_speeds = torch.zeros((self.num_envs, 4), dtype=torch.float32, device=self.device)
 
     def _setup_scene(self):
@@ -102,20 +112,19 @@ class QuadcopterEnv(DirectRLEnv):
         self._rotor_speeds[falling_mask] += (diffs * self._falling_delay_constants)[falling_mask]* self.cfg.sim.dt
 
         # step 1: quadratic thrust curve
-        actions_polyomial = torch.vstack([
-            torch.ones_like(self._rotor_speeds)[torch.newaxis, :], 
-            self._rotor_speeds[torch.newaxis, :], 
-            torch.square(self._rotor_speeds)[torch.newaxis, :]
-        ]) # 3 x N x 4
-        thrust_magnitude = actions_polyomial @ self._thrust_coefficients
-        thrust_magnitude = torch.einsum('kij,jk->ij', actions_polyomial, self._thrust_coefficients) # N x 4
-        rotor_thrust = thrust_magnitude[...,torch.newaxis] * self._thrust_directions[torch.newaxis,...]
+        actions_polyomial = torch.stack([
+            torch.ones_like(self._rotor_speeds),
+            self._rotor_speeds,
+            torch.square(self._rotor_speeds)
+        ], dim=-1) # N x 4 x 3
+        thrust_magnitude = torch.einsum('ijk,ijk->ij', actions_polyomial, self._thrust_coefficients) # N x 4
+        rotor_thrust = thrust_magnitude[...,torch.newaxis] * self._thrust_directions
 
         # yaw moment (torque in z axis)
-        torque =(thrust_magnitude * self._rotor_torque_constants) @ self._rotor_torque_directions
+        torque = torch.sum(thrust_magnitude[..., torch.newaxis] * self._rotor_torque_constants[..., torch.newaxis] * self._rotor_torque_directions, dim=1)
         # roll and pitch moment (torque in x and y axis)
         cross_prod = sum([
-            torch.cross(self._rotor_positions[i].expand(rotor_thrust[:,i,:].shape), rotor_thrust[:,i,:])
+            torch.cross(self._rotor_positions[:, i, :], rotor_thrust[:, i, :])
             for i in range(4)
         ])
         torque += cross_prod
@@ -192,6 +201,29 @@ class QuadcopterEnv(DirectRLEnv):
             self.episode_length_buf = torch.randint_like(self.episode_length_buf, high=int(self.max_episode_length))
 
         self._actions[env_ids] = 0.0
+
+        # Randomize dynamics parameters for reset environments
+        delta = self.cfg.dynamics_randomization_delta
+        num_reset = len(env_ids)
+
+        # Generate random multipliers: (1 +- delta)
+        # Using uniform distribution in [1-delta, 1+delta]
+        self._thrust_coefficients[env_ids] = self._nominal_thrust_coefficients * (
+            1.0 + torch.zeros((num_reset, *self._nominal_thrust_coefficients.shape), device=self.device).uniform_(-delta, delta)
+        )
+        self._rotor_torque_constants[env_ids] = self._nominal_rotor_torque_constants * (
+            1.0 + torch.zeros((num_reset, *self._nominal_rotor_torque_constants.shape), device=self.device).uniform_(-delta, delta)
+        )
+        self._rotor_positions[env_ids] = self._nominal_rotor_positions * (
+            1.0 + torch.zeros((num_reset, *self._nominal_rotor_positions.shape), device=self.device).uniform_(-delta, delta)
+        )
+        self._rising_delay_constants[env_ids] = self._nominal_rising_delay_constants * (
+            1.0 + torch.zeros((num_reset, *self._nominal_rising_delay_constants.shape), device=self.device).uniform_(-delta, delta)
+        )
+        self._falling_delay_constants[env_ids] = self._nominal_falling_delay_constants * (
+            1.0 + torch.zeros((num_reset, *self._nominal_falling_delay_constants.shape), device=self.device).uniform_(-delta, delta)
+        )
+
         # Sample new commands
         self._desired_pos_w[env_ids, :2] = torch.zeros_like(self._desired_pos_w[env_ids, :2]).uniform_(-2.0, 2.0)
         self._desired_pos_w[env_ids, :2] += self._terrain.env_origins[env_ids, :2]
